@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+name: StepMesh CPU
+on:
+  pull_request:
+    branches: [develop, 'release/**']
+  push:
+    branches: [develop, 'release/**']
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    name: StepMesh routing CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and run host routing tests
+        run: |
+          g++ -std=c++17 -Iinclude tests/af_route_test.cc -o /tmp/af_route_test
+          /tmp/af_route_test
