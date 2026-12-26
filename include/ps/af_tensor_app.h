@@ -285,11 +285,13 @@ class AFTensorServer {
   /**
    * \brief Constructor for AF server specific to tensor-based communication
    *
-   * @param gpu the local gpu rank
+   * @param instance_id the local Postoffice instance
    */
-  explicit AFTensorServer(int gpu)
-      : kv_(0, false, gpu), gpu_(gpu), response_stop_(false) {
-    PS_LOG(INFO) << "AFTensorServer runs on gpu " << gpu;
+  explicit AFTensorServer(int instance_id)
+      : kv_(0, false, instance_id), instance_id_(instance_id),
+        gpu_(instance_id), response_stop_(false) {
+    Environment::Get()->find("STEPMESH_GPU", &gpu_, gpu_);
+    PS_LOG(INFO) << "AFTensorServer runs on gpu " << gpu_;
     Backend::Get()->SetDevice(gpu_);
     for (int i = 0; i < 64; i++) {
       events_.push_back(new TensorEvent());
@@ -474,7 +476,7 @@ class AFTensorServer {
       af_meta.Add(req_meta, FromBlob(req_meta, req_data));
       af_meta.single = true;
       af_meta.sender_rank =
-          Postoffice::GetServer(gpu_)->IDtoRank(af_meta.sender);
+          Postoffice::GetServer(instance_id_)->IDtoRank(af_meta.sender);
       request_handle_(af_meta, this);
     } else {
       AFTensorMeta* af_meta = nullptr;
@@ -487,7 +489,7 @@ class AFTensorServer {
         af_meta = new AFTensorMeta;
         af_meta->sender = req_meta.sender;
         af_meta->sender_rank =
-            Postoffice::GetServer(gpu_)->IDtoRank(af_meta->sender);
+            Postoffice::GetServer(instance_id_)->IDtoRank(af_meta->sender);
         af_meta->single = false;
         if (batch_data_.find(req_meta.sender) != batch_data_.end() &&
             batch_data_[req_meta.sender] != nullptr) {
@@ -548,6 +550,7 @@ class AFTensorServer {
   std::unordered_map<int, AFTensorMeta*> batch_data_;
   /** \brief data handle for af server */
   AFServerRequestHandle request_handle_;
+  int instance_id_;
   /** \brief gpu device index */
   int gpu_;
   /** \brief tensor event mutex */

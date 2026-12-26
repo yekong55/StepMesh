@@ -225,10 +225,10 @@ void register_recv_buffer(torch::Tensor& tensor,
 
 void stop() {
   if (role_ == Node::WORKER) {
-    ps::Postoffice::GetWorker(gpu_)->DoBarrier(0,
+    ps::Postoffice::GetWorker(instance_id_)->DoBarrier(0,
         ps::kWorkerGroup + ps::kServerGroup + ps::kScheduler, true);
   } else if (role_ == Node::SERVER) {
-    ps::Postoffice::GetServer(gpu_)->DoBarrier(0,
+    ps::Postoffice::GetServer(instance_id_)->DoBarrier(0,
         ps::kWorkerGroup + ps::kServerGroup + ps::kScheduler, true);
   } else {
     ps::Postoffice::Get()->DoBarrier(0,
