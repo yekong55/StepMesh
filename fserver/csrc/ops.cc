@@ -7,6 +7,7 @@
 #ifdef DMLC_USE_CUDA
   #include "./private.hpp"
   #include "./kernel.hpp"
+  #include "./graph_proxy.hpp"
 #endif
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
@@ -14,5 +15,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
 #ifdef DMLC_USE_CUDA
   pybind_private(m);
   pybind_kernel(m);
+  pybind_graph_proxy(m);
 #endif
 }

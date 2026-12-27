@@ -28,6 +28,87 @@ def value(mode, rank, base):
     return base if mode == "broadcast" else base + rank
 
 
+def replay_cases(count):
+    # First post to each peer is deliberately short. Subsequent posts grow,
+    # shrink and include local no-ops. Replay never changes buffer addresses.
+    for step in range(48):
+        yield step % count, (3, 1, ROWS, ROWS, 0, 7, 1, 0, 63, 11, 4)[step % 11], step + 1
+
+
+def run_graph_proxy(torch, mesh, alloc, role, rank, count):
+    if role == "server":
+        inbox, out = alloc(), alloc()
+        inbox.fill_(-3)
+        torch.cuda.synchronize()
+        mesh.register_recv_buffer(inbox, [0], [1000 + rank])
+        mesh.barrier(True, True)
+        previous = torch.full_like(inbox, -3)
+        seen = 0
+        for peer, rows, value in replay_cases(count):
+            if peer != rank or not rows:
+                continue
+            [(handler, [x], keys)] = mesh.get_batch()
+            assert list(keys) == [1000 + rank] and x.shape == (rows, WIDTH)
+            assert x.data_ptr() == inbox.data_ptr()
+            previous[:rows].fill_(value)
+            assert torch.equal(previous, inbox), (rank, rows, value, "push")
+            out[:rows].copy_(x + rank + 1)
+            mesh.respond([out[:rows]], handler, need_event=True)
+            seen += 1
+        print(f"F{rank} checked {seen} directed requests", flush=True)
+        return
+
+    src, dst = alloc(), alloc()
+    proxy = mesh.GraphProxy(src, dst, 1000, 4000)
+    request = torch.zeros(2, dtype=torch.long, device="cuda")
+    payload, snapshot = torch.empty_like(src), torch.empty_like(dst)
+    expected = torch.empty_like(dst)
+    mesh.barrier(True, True)
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        # Touch the two kernels without sending a warmup packet.
+        proxy.send(request)
+        proxy.recv()
+        stream.synchronize()
+        assert proxy.check() == 1
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, stream=stream):
+            src.copy_(payload)
+            dst.fill_(-1)
+            proxy.send(request)
+            proxy.recv()
+            snapshot.copy_(dst)
+        assert proxy.check() == 1, "capture must not submit a request"
+        checks = []
+        for peer, rows, value in replay_cases(count):
+            request[0].fill_(peer)
+            request[1].fill_(rows)
+            payload.fill_(value)
+            graph.replay()
+            expected.fill_(-1)
+            expected[:rows].fill_(value + peer + 1)
+            checks.append((snapshot == expected).all())
+        # No host waits or Python transport calls between consecutive replays.
+        stream.synchronize()
+        assert proxy.check() == len(checks) + 1
+        passed = torch.stack(checks).tolist()
+        for ok, case in zip(passed, replay_cases(count)):
+            assert ok, case
+        print(f"A verified {len(checks)} replays of one graph", flush=True)
+        request[1].fill_(ROWS + 1)
+        graph.replay()
+        stream.synchronize()
+        try:
+            proxy.check()
+        except RuntimeError as exc:
+            assert "invalid GraphProxy" in str(exc)
+        else:
+            raise AssertionError("oversized request accepted")
+        graph.reset()
+    proxy.close()
+
+
 def run_role():
     import torch
     import fserver_lib as mesh
@@ -63,6 +144,11 @@ def run_role():
         if raw.data_ptr() != buf.owner.data_ptr():
             raise RuntimeError("CUDA mapped allocation was copied")
         return raw.view(torch.bfloat16).view(ROWS, WIDTH)
+
+    if os.environ.get("STEPMESH_TEST_GRAPH") == "1":
+        run_graph_proxy(torch, mesh, alloc, role, rank, count)
+        mesh.stop()
+        return
 
     if role == "server":
         buffers = {key(mode, rank): alloc() for mode in ("direct", "sharded", "broadcast")}
@@ -142,6 +228,7 @@ def launch(args):
         raise ValueError("--gpus needs an A device followed by at least two F devices")
     count = len(devices) - 1
     common = dict(os.environ, STEPMESH_TEST_MAPPED=str(int(args.mapped_host)),
+                  STEPMESH_TEST_GRAPH=str(int(args.graph_proxy)),
                   DMLC_PS_ROOT_URI=args.host, DMLC_NODE_HOST=args.host,
                   DMLC_PS_ROOT_PORT=str(args.port), DMLC_ENABLE_RDMA="ibverbs",
                   DMLC_NUM_WORKER="1", DMLC_NUM_SERVER=str(count), DMLC_GROUP_SIZE="1",
@@ -175,6 +262,9 @@ def launch(args):
                 proc.kill()
             proc.wait()
     mode = "mapped pinned host memory" if args.mapped_host else "device memory"
+    if args.graph_proxy:
+        print(f"PASS: 1A{count}F CUDA Graph proxy ({mode})")
+        return
     print(f"PASS: 1A{count}F CUDA/RDMA ({mode}) directed, concurrent, short, sharded and broadcast")
 
 
@@ -188,5 +278,6 @@ if __name__ == "__main__":
         parser.add_argument("--mapped-host", action="store_true",
                             help="use CUDA-mapped pinned host buffers instead of GPU memory for RDMA")
         parser.add_argument("--port", type=int, default=8123)
+        parser.add_argument("--graph-proxy", action="store_true")
         parser.add_argument("--timeout", type=int, default=120)
         launch(parser.parse_args())

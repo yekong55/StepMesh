@@ -166,6 +166,9 @@ class Van {
    */
   virtual std::string GetType() const = 0;
 
+  // Optional local registration for persistent CUDA Graph buffers.
+  virtual bool ReserveGraphBuffer(char*, size_t) { return false; }
+
   static ErrHandle err_handle_;
 
  protected:

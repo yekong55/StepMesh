@@ -1,5 +1,8 @@
 # 单 A 定向访问 F（CUDA + RDMA）
 
+若需在 A 端 CUDA Graph 中发布请求和等待回传，参见
+[GPU Doorbell 与 CPU Proxy](graph_proxy_cuda.md)。
+
 每个独立 StepMesh 组设 `DMLC_NUM_WORKER=1`、`DMLC_GROUP_SIZE=1`，
 一个 scheduler、一个 A 和 N 个 F。F 的 `DMLC_NODE_RANK` 从 0 到 N−1。
 每进程用 `CUDA_VISIBLE_DEVICES` 暴露一张卡，`STEPMESH_GPU=0`。

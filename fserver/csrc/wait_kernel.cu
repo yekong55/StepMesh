@@ -1,4 +1,53 @@
 #include <torch/extension.h>
+#include <c10/cuda/CUDAException.h>
+#include <cuda/atomic>
+#include "doorbell.h"
+
+namespace {
+using Signal = cuda::atomic_ref<int64_t, cuda::thread_scope_system>;
+
+__global__ void post_request(Doorbell* slot, const int64_t* request) {
+  const auto seq = Signal(slot->posted).load(cuda::memory_order_relaxed);
+  if (slot->protocol_error || seq != slot->consumed) {
+    slot->protocol_error = 1;
+    return;
+  }
+  slot->peer = request[0];
+  slot->rows = request[1];
+  Signal(slot->posted).store(seq + 1, cuda::memory_order_release);
+}
+
+__device__ uint64_t timer_ns() {
+  uint64_t now;
+  asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(now));
+  return now;
+}
+
+__global__ void await_response(Doorbell* slot, uint64_t timeout_ns) {
+  const auto seq = Signal(slot->posted).load(cuda::memory_order_relaxed);
+  if (seq == slot->consumed) {
+    slot->protocol_error = 2;
+    return;
+  }
+  const auto start = timer_ns();
+  while (Signal(slot->completed).load(cuda::memory_order_acquire) != seq) {
+    // Never allow downstream kernels to reuse buffers still owned by the NIC.
+    if (timer_ns() - start > timeout_ns) asm volatile("trap;");
+    __nanosleep(512);
+  }
+  slot->consumed = seq;
+}
+}  // namespace
+
+void post_doorbell(Doorbell* slot, const int64_t* request, cudaStream_t stream) {
+  post_request<<<1, 1, 0, stream>>>(slot, request);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+void await_doorbell(Doorbell* slot, uint64_t timeout_ns, cudaStream_t stream) {
+  await_response<<<1, 1, 0, stream>>>(slot, timeout_ns);
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
 #include <cuda.h>
 #include <cuda_runtime.h>
 
