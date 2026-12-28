@@ -85,6 +85,7 @@ class Customer {
    * \param timestamp the timestamp of the request
    */
   void WaitRequest(int timestamp, uint64_t timeout_ms = 10000);
+  bool RequestReady(int timestamp, uint64_t timeout_ms);
 
   /**
    * \brief return the number of responses received for the request. threadsafe

@@ -401,6 +401,14 @@ class RDMATransport : public Transport {
     for (size_t i = 0; i < req->data_num; ++i) {
       req->data_len[i] = msg.data[i].size();
     }
+#ifdef STEPMESH_USE_GDR
+    // Negotiate capacity once, even on a short first push. SendPushRequest
+    // still writes only msg.data[1].size() bytes on every request.
+    if (msg.meta.is_tensor && msg.meta.request && msg.meta.push &&
+        req->data_num > 1 && !msg_buf->mrs.empty()) {
+      req->data_len[1] = msg_buf->mrs[0].second;
+    }
+#endif
 
     struct ibv_sge sge;
     sge.addr = reinterpret_cast<uint64_t>(req);

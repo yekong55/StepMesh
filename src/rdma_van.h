@@ -43,6 +43,21 @@ class RDMAVan : public Van {
 
   virtual std::string GetType() const { return std::string("rdma"); }
 
+#ifdef STEPMESH_USE_GDR
+  bool ReserveGraphBuffer(char* addr, size_t bytes) override {
+    std::lock_guard<std::mutex> lock(map_mu_);
+    // Keys and pointers must be fresh. Keep the MR until Van shutdown,
+    // just like the existing persistent send/receive buffers.
+    if (mem_mr_.count(addr)) return false;
+    auto* mr = ibv_reg_mr(mem_allocator_->GetPD(), addr, bytes,
+                          IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE);
+    if (!mr) return false;
+    mem_mr_[addr] = mr;
+    graph_capacity_[addr] = bytes;
+    return true;
+  }
+#endif
+
   Postoffice *postoffice_;
 
  protected:
@@ -719,7 +734,9 @@ class RDMAVan : public Van {
     PS_CHECK_NE(it, mem_mr_.end());
     MRPtr ptr(it->second, [](struct ibv_mr *mr) {});
     PS_CHECK(ptr.get()) << strerror(errno);
-    msg_buf->mrs.push_back(std::make_pair(std::move(ptr), sa.size()));
+    auto capacity = graph_capacity_.find(sa.data());
+    size_t bytes = capacity == graph_capacity_.end() ? sa.size() : capacity->second;
+    msg_buf->mrs.push_back(std::make_pair(std::move(ptr), bytes));
   }
 
   void AddMeta(Message &msg) {
@@ -1157,6 +1174,7 @@ class RDMAVan : public Van {
   std::mutex map_mu_;
   std::unordered_map<char *, struct ibv_mr *>
       mem_mr_;  // (memory address, ibv_mr)
+  std::unordered_map<char*, size_t> graph_capacity_;
 
   // logging
   bool enable_log_;
