@@ -212,6 +212,10 @@ class KVWorker : public SimpleApp {
     obj_->WaitRequest(timestamp, timeout_ms);
   }
 
+  bool Ready(int timestamp, uint64_t timeout_ms) {
+    return obj_->RequestReady(timestamp, timeout_ms);
+  }
+
   /**
    * \brief zero-copy Push
    *

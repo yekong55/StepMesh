@@ -6,14 +6,14 @@
 namespace {
 using Signal = cuda::atomic_ref<int64_t, cuda::thread_scope_system>;
 
-__global__ void post_request(Doorbell* slot, const int64_t* request) {
+__global__ void post_request(Doorbell* slot, int64_t* descriptor,
+                             const int64_t* request, int width) {
   const auto seq = Signal(slot->posted).load(cuda::memory_order_relaxed);
   if (slot->protocol_error || seq != slot->consumed) {
     slot->protocol_error = 1;
     return;
   }
-  slot->peer = request[0];
-  slot->rows = request[1];
+  for (int i = 0; i < width; ++i) descriptor[i] = request[i];
   Signal(slot->posted).store(seq + 1, cuda::memory_order_release);
 }
 
@@ -39,8 +39,9 @@ __global__ void await_response(Doorbell* slot, uint64_t timeout_ns) {
 }
 }  // namespace
 
-void post_doorbell(Doorbell* slot, const int64_t* request, cudaStream_t stream) {
-  post_request<<<1, 1, 0, stream>>>(slot, request);
+void post_doorbell(Doorbell* slot, int64_t* descriptor, const int64_t* request,
+                   int width, cudaStream_t stream) {
+  post_request<<<1, 1, 0, stream>>>(slot, descriptor, request, width);
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 

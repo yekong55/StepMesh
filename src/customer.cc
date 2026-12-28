@@ -58,6 +58,18 @@ CustomerTracker* Customer::LookupTracker(int timestamp) {
   return tracker_.at(timestamp);
 }
 
+bool Customer::RequestReady(int timestamp, uint64_t timeout_ms) {
+  auto* req = LookupTracker(timestamp);
+  if (req->response_count.load(std::memory_order_acquire) == req->count)
+    return true;
+  // Use the same deadline and fatal timeout policy as WaitRequest.
+  if (GetNanosecond(false) - req->start_time > timeout_ms * 1000000) {
+    PS_LOG(FATAL) << "request timeout " << timeout_ms << "ms, handler "
+                  << timestamp;
+  }
+  return false;
+}
+
 void Customer::WaitRequest(int timestamp, uint64_t timeout_ms) {
   uint64_t timeout_ns = timeout_ms * 1000000;
   auto* req = LookupTracker(timestamp);

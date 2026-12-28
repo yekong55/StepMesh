@@ -123,6 +123,17 @@ def run_role():
     torch.cuda.set_device(0)
     mesh.init()
 
+    stages = int(os.environ.get("STEPMESH_TEST_STAGES", "0"))
+    if stages:
+        import graph_batch
+
+        if role == "server":
+            graph_batch.server(rank, count, stages)
+        else:
+            graph_batch.worker(count, stages)
+        mesh.stop()
+        return
+
     mapped = os.environ["STEPMESH_TEST_MAPPED"] == "1"
 
     class MappedBuffer:
@@ -223,11 +234,14 @@ def run_role():
 
 
 def launch(args):
+    if args.graph_stages and (args.graph_proxy or args.mapped_host):
+        raise ValueError("--graph-stages is a standalone device-memory test")
     devices = args.gpus.split(",")
     if len(devices) < 3 or any(not dev.strip() for dev in devices):
         raise ValueError("--gpus needs an A device followed by at least two F devices")
     count = len(devices) - 1
     common = dict(os.environ, STEPMESH_TEST_MAPPED=str(int(args.mapped_host)),
+                  STEPMESH_TEST_STAGES=str(args.graph_stages),
                   STEPMESH_TEST_GRAPH=str(int(args.graph_proxy)),
                   DMLC_PS_ROOT_URI=args.host, DMLC_NODE_HOST=args.host,
                   DMLC_PS_ROOT_PORT=str(args.port), DMLC_ENABLE_RDMA="ibverbs",
@@ -262,6 +276,9 @@ def launch(args):
                 proc.kill()
             proc.wait()
     mode = "mapped pinned host memory" if args.mapped_host else "device memory"
+    if args.graph_stages:
+        print(f"PASS: 1A{count}F shared graph proxy stages={args.graph_stages}")
+        return
     if args.graph_proxy:
         print(f"PASS: 1A{count}F CUDA Graph proxy ({mode})")
         return
@@ -279,5 +296,6 @@ if __name__ == "__main__":
                             help="use CUDA-mapped pinned host buffers instead of GPU memory for RDMA")
         parser.add_argument("--port", type=int, default=8123)
         parser.add_argument("--graph-proxy", action="store_true")
+        parser.add_argument("--graph-stages", type=int, choices=(2, 3, 4), default=0)
         parser.add_argument("--timeout", type=int, default=120)
         launch(parser.parse_args())

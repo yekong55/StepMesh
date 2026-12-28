@@ -122,6 +122,19 @@ class AFTensorWorker {
     return start;
   }
 
+  // Single owner per handler. Retain all tensor views until both the push ACK
+  // and the write-back have arrived. Never block progress of another stage.
+  bool TryWait(int timestamp, uint64_t timeout_ms) {
+    std::lock_guard<std::mutex> lock(timestamp_mu_);
+    auto it = pending_.find(timestamp);
+    PS_CHECK(it != pending_.end());
+    for (int ts : it->second->timestamps) {
+      if (!kv_.Ready(ts, timeout_ms)) return false;
+    }
+    pending_.erase(it);
+    return true;
+  }
+
   void Wait(int timestamp, uint64_t timeout_ms = 10000) {
     // Do not hold the map lock while waiting for the network.
     for (int ts : GetAllHandlers(timestamp)) {

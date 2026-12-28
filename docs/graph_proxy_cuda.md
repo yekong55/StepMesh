@@ -1,5 +1,8 @@
 # A 端 GPU Doorbell 与 CPU Proxy
 
+本文记录二维缓冲区的单通道接口。四维缓冲区、批量发送和分 Stage 接收见
+[多 Stage 共享 CPU Proxy](graph_proxy_stages.md)。
+
 ## 范围
 
 第一阶段只改 CUDA 版 fserver_lib。1A 对多个 F，单通道最多一个在途请求。
